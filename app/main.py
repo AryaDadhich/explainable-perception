@@ -32,7 +32,7 @@ from app.storage.blobs import LocalBlobStore
 
 logging.basicConfig(level=logging.INFO)
 
-DATA_DIR = os.getenv("DATA_DIR", "/data" if os.path.isdir("/data") else "./data")
+DATA_DIR = os.getenv("DATA_DIR", "./data")
 MAX_IMAGE_BYTES = int(os.getenv("MAX_IMAGE_MB", "8")) << 20
 MAX_IMAGE_PIXELS = int(os.getenv("MAX_IMAGE_MP", "25")) * 1_000_000
 MAX_VIDEO_BYTES = int(os.getenv("MAX_VIDEO_MB", "50")) << 20

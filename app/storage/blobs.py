@@ -1,7 +1,7 @@
 """Blob storage behind a tiny interface.
 
-LocalBlobStore writes to a directory (on Hugging Face Spaces: /data if
-persistent storage is enabled, otherwise the container's ephemeral disk).
+LocalBlobStore writes to a directory (on Cloud Run: the in-memory
+filesystem, cleared when the instance scales to zero).
 Swapping in S3 means implementing the same three methods with boto3.
 """
 from __future__ import annotations

@@ -1,13 +1,3 @@
----
-title: Explainable Perception API
-emoji: 🔍
-colorFrom: indigo
-colorTo: gray
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # Explainable Perception API
 
 Object detection that shows **why**. Every detection comes back with a saliency
@@ -18,7 +8,7 @@ Built as a small, deployable take on one question: *if a perception system has
 to justify its decisions to a regulator, what does the serving system around
 the model need to look like?*
 
-**Live demo:** `https://huggingface.co/spaces/<your-username>/explainable-perception`
+**Live demo:** `<cloud-run-url>` (first request after idle takes ~15 s while the container starts)
 
 ---
 
@@ -115,9 +105,21 @@ reject is the one that never reaches the model.
 written to the audit log. Decisions are scoped per key: one key can't read
 another's. The public demo key has its own, tighter limit (20 req/min).
 
-**Hosting: Hugging Face Spaces (Docker, CPU).** Free, shareable link,
-real container. YOLO11n runs at ~150 ms per image on CPU, so a GPU isn't
-needed for a demo.
+**Hosting: Google Cloud Run, configured around the design's constraints.**
+The same Docker image runs anywhere; the Cloud Run flags are what make it correct:
+
+- `--max-instances 1`: the audit log is SQLite and the job queue lives in
+  process, so a second instance would have its own log and its own queue.
+  One instance is the honest limit of this design (see Limitations).
+- `--no-cpu-throttling`: by default Cloud Run throttles CPU between requests.
+  Video jobs keep working *after* the `202` is returned, so the worker needs
+  CPU when no request is in flight.
+- `--min-instances 0`: scales to zero when idle, so a demo costs nothing.
+  The trade-off is a ~15 s cold start.
+- `--cpu 1 --memory 2Gi`: YOLO11n runs ~150-300 ms per image on one vCPU, and
+  Cloud Run's disk is in-memory, so stored uploads count against RAM.
+
+YOLO11n is small enough that a GPU isn't needed.
 
 ---
 
@@ -127,8 +129,8 @@ needed for a demo.
   "does the model's attention overlap this box". Next step: D-RISE
   (perturbation-based, explains each box individually) for offline audits,
   where latency doesn't matter.
-- **Storage is ephemeral on the free tier.** Without Spaces persistent storage
-  (`/data`), the audit DB resets when the Space restarts. Production: Postgres
+- **Storage is ephemeral.** Cloud Run's filesystem lives in memory and is
+  lost when the instance scales to zero, so the audit DB resets after idle. Production: Postgres
   or DynamoDB for the log, S3 with object lock for blobs, and periodically
   anchoring the chain head somewhere external so even a full rewrite is
   detectable.
@@ -150,13 +152,23 @@ curl -H "X-API-Key: sk_local" -F file=@street.jpg localhost:7860/v1/detect
 pytest -q
 ```
 
-## Deploy to Hugging Face Spaces
+## Deploy to Google Cloud Run
 
-1. Create a Space → SDK **Docker** → blank.
-2. Push this repo to it (the YAML header above configures the Space).
-3. Space settings → *Variables and secrets*: add secret `API_KEYS`
-   (`name:key,name:key`) and `DEMO_KEY` (shown in the web UI, rate-limited).
-4. Optional: enable persistent storage so `/data` survives restarts.
+From [Cloud Shell](https://shell.cloud.google.com) (nothing to install):
+
+```bash
+git clone https://github.com/AryaDadhich/explainable-perception && cd explainable-perception
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
+
+gcloud run deploy explainable-perception --source . --region europe-west1 \
+  --allow-unauthenticated --max-instances 1 --min-instances 0 \
+  --no-cpu-throttling --cpu 1 --memory 2Gi --concurrency 8 --timeout 300 \
+  --set-env-vars "API_KEYS=me:$(openssl rand -hex 16),DEMO_KEY=demo-$(openssl rand -hex 4)"
+```
+
+`--allow-unauthenticated` only opens the URL; the API itself still requires
+an `X-API-Key`. In production the keys would live in Secret Manager
+(`--set-secrets`) instead of environment variables.
 
 ## Layout
 

@@ -4,7 +4,7 @@ FROM python:3.13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libgl1 libglib2.0-0 ffmpeg && rm -rf /var/lib/apt/lists/*
 
-# Hugging Face Spaces runs containers as uid 1000
+# Run as an unprivileged user
 RUN useradd -m -u 1000 user
 USER user
 ENV HOME=/home/user PATH=/home/user/.local/bin:$PATH \
@@ -21,5 +21,7 @@ ENV MODEL_NAME=/home/user/app/yolo11n.pt
 
 COPY --chown=user app ./app
 
+# Cloud Run injects $PORT (8080); default to 7860 when run locally.
+ENV PORT=7860
 EXPOSE 7860
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860", "--workers", "1"]
+CMD exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --workers 1
