@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explainable Perception API</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --dim:#8a92a6; --ok:#3ccf8e; --warn:#ff6b6b; --acc:#7aa2ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p.sub { color: var(--dim); margin: 0 0 24px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  label { color:var(--dim); font-size:13px; }
+  input[type=text] { background:#0c0e12; border:1px solid var(--line); color:var(--text); border-radius:6px; padding:7px 10px; width: 280px; font-family: ui-monospace, monospace; }
+  button { background:var(--acc); color:#0b0d12; border:0; border-radius:6px; padding:8px 14px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .tabs button { background:transparent; color:var(--dim); border:1px solid var(--line); }
+  .tabs button.on { color:var(--text); border-color:var(--acc); }
+  .grid { display:grid; grid-template-columns: 3fr 2fr; gap:16px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  img.ov { width:100%; border-radius:8px; border:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:500; }
+  .flag { color:var(--warn); font-size:12px; }
+  .ok { color:var(--ok); }
+  code, .mono { font-family: ui-monospace, monospace; font-size: 12.5px; color: var(--dim); word-break: break-all; }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin-top:8px; }
+  .bar > div { height:100%; background:var(--acc); width:0; transition: width .3s; }
+  .frames { display:flex; gap:4px; flex-wrap:wrap; margin-top:10px; }
+  .frames span { width:14px; height:22px; border-radius:2px; background:var(--ok); cursor:pointer; }
+  .frames span.f { background:var(--warn); }
+  .err { color: var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Explainable Perception API</h1>
+  <p class="sub">Object detection that shows <em>why</em>: every detection comes with a saliency heatmap, an uncertainty flag, and a tamper-evident audit record.</p>
+
+  <div class="card row">
+    <label for="key">X-API-Key</label>
+    <input id="key" type="text" value="__DEMO_KEY__" autocomplete="off">
+    <span class="tabs row">
+      <button id="t-img" class="on">Image</button>
+      <button id="t-vid">Video (background job)</button>
+      <button id="t-aud">Audit log</button>
+    </span>
+  </div>
+
+  <div id="p-img" class="card">
+    <div class="row"><input id="f-img" type="file" accept="image/*"><button id="b-img">Detect &amp; explain</button><span id="s-img" class="mono"></span></div>
+  </div>
+
+  <div id="p-vid" class="card" hidden>
+    <div class="row"><input id="f-vid" type="file" accept="video/*"><button id="b-vid">Submit job</button><span id="s-vid" class="mono"></span></div>
+    <div class="bar"><div id="prog"></div></div>
+    <div id="frames" class="frames"></div>
+  </div>
+
+  <div id="p-aud" class="card" hidden>
+    <div class="row"><button id="b-ver">Verify hash chain</button><button id="b-flag">Show flagged decisions</button><span id="s-aud" class="mono"></span></div>
+    <div id="aud-list"></div>
+  </div>
+
+  <div id="result" class="grid" hidden>
+    <div><img id="ov" class="ov" alt="Heatmap overlay with detection boxes"></div>
+    <div class="card">
+      <table><thead><tr><th>Object</th><th>Conf.</th><th>Focus</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+      <p class="mono" id="meta"></p>
+    </div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const H = () => ({ "X-API-Key": $("key").value.trim() });
+const tabs = { img: "p-img", vid: "p-vid", aud: "p-aud" };
+for (const t in tabs) $("t-" + t).onclick = () => {
+  for (const u in tabs) { $(tabs[u]).hidden = u !== t; $("t-" + u).classList.toggle("on", u === t); }
+};
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { ...H(), ...(opts.headers || {}) } });
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(r.status + " " + m); }
+  return r;
+}
+
+async function showDecision(dec) {
+  const img = await (await api(`/v1/decisions/${dec.id}/overlay`)).blob();
+  $("ov").src = URL.createObjectURL(img);
+  $("rows").innerHTML = dec.detections.length ? dec.detections.map(d =>
+    `<tr><td>${d.label}</td><td>${d.confidence.toFixed(2)}</td><td>${d.focus.toFixed(2)}</td>
+     <td>${d.flags.length ? d.flags.map(f => `<span class="flag">${f}</span>`).join("<br>") : '<span class="ok">ok</span>'}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="mono">no objects above threshold</td></tr>`;
+  $("meta").innerHTML = `decision ${dec.id}<br>model ${dec.model_version}<br>input sha256 ${dec.input_sha256.slice(0,16)}…<br>row hash ${dec.row_hash.slice(0,16)}…`;
+  $("result").hidden = false;
+}
+
+$("b-img").onclick = async () => {
+  const f = $("f-img").files[0]; if (!f) return;
+  $("b-img").disabled = true; $("s-img").textContent = "running…"; $("s-img").className = "mono";
+  try {
+    const fd = new FormData(); fd.append("file", f);
+    const t = performance.now();
+    const dec = await (await api("/v1/detect", { method: "POST", body: fd })).json();
+    $("s-img").textContent = `${Math.round(performance.now() - t)} ms`;
+    await showDecision(dec);
+  } catch (e) { $("s-img").textContent = e.message; $("s-img").className = "err"; }
+  $("b-img").disabled = false;
+};
+
+$("b-vid").onclick = async () => {
+  const f = $("f-vid").files[0]; if (!f) return;
+  $("b-vid").disabled = true; $("frames").innerHTML = ""; $("prog").style.width = "0";
+  try {
+    const fd = new FormData(); fd.append("file", f);
+    const { job_id } = await (await api("/v1/jobs/video", { method: "POST", body: fd })).json();
+    $("s-vid").textContent = job_id + " queued";
+    while (true) {
+      await new Promise(r => setTimeout(r, 1500));
+      const j = await (await api(`/v1/jobs/${job_id}`)).json();
+      $("prog").style.width = Math.round(j.progress * 100) + "%";
+      $("s-vid").textContent = `${job_id} ${j.status}`;
+      if (j.status === "failed") throw new Error(j.error || "job failed");
+      if (j.status === "done") {
+        const r = j.result;
+        $("s-vid").textContent = `${r.frames_analyzed} frames, ${r.frames_flagged} flagged`;
+        $("frames").innerHTML = r.frames.map(fr =>
+          `<span class="${fr.flagged ? "f" : ""}" title="t=${fr.t}s, ${fr.n} objects" data-id="${fr.decision_id}"></span>`).join("");
+        $("frames").querySelectorAll("span").forEach(s => s.onclick = async () =>
+          showDecision(await (await api(`/v1/decisions/${s.dataset.id}`)).json()));
+        break;
+      }
+    }
+  } catch (e) { $("s-vid").textContent = e.message; $("s-vid").className = "err"; }
+  $("b-vid").disabled = false;
+};
+
+$("b-ver").onclick = async () => {
+  try { const v = await (await api("/v1/audit/verify")).json();
+    $("s-aud").textContent = v.ok ? `chain intact: ${v.checked} records` : `BROKEN at ${v.broken_at}`;
+  } catch (e) { $("s-aud").textContent = e.message; }
+};
+$("b-flag").onclick = async () => {
+  try { const { items } = await (await api("/v1/decisions?flagged=true&limit=20")).json();
+    $("aud-list").innerHTML = items.length ? "<table><tr><th>Decision</th><th>Source</th><th>Objects</th></tr>" + items.map(d =>
+      `<tr><td><a href="#" data-id="${d.id}" class="mono">${d.id}</a></td><td class="mono">${d.source}</td><td>${d.detections.length}</td></tr>`).join("") + "</table>"
+      : '<p class="mono">no flagged decisions yet</p>';
+    $("aud-list").querySelectorAll("a").forEach(a => a.onclick = async ev => { ev.preventDefault();
+      showDecision(await (await api(`/v1/decisions/${a.dataset.id}`)).json()); });
+  } catch (e) { $("s-aud").textContent = e.message; }
+};
+</script>
+</body>
+</html>
